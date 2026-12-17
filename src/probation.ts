@@ -32,16 +32,15 @@ export interface TreeSlashOutcome {
   readonly flaggedPeersBps: ReadonlyMap<string, number>;
 }
 
-/** Compute the canonical shared lineage root for open-entry newcomers in a room (Audit H8 fix). */
+/** Compute the shared lineage root for open-entry newcomers in a room. */
 export function openEntryPoolLineage(room: string, genesisId: string): string {
   return sha256DomainHex("kairos-open-entry-pool-v2", `${room}|${genesisId}`);
 }
 
 /**
- * Patched v2 Staked Probation & Lineage Tree (Audit H8 fix):
- * - All open-entry enrollments share `OPEN_ENTRY_POOL` (closing 4-Sybil bypass).
- * - Preserves a permanent residual bond floor (default 20% = 2000 bps) past Day 365.
- * - Propagates audit elevation BIDIRECTIONALLY (descendants + ancestors) up to 3 hops.
+ * Track member graduation and invite bonds. Open-entry enrollments share a lineage.
+ * Invite bonds have a configurable residual floor (20% by default) after 365 days.
+ * Audit elevation propagates along invite links in both directions up to 3 hops.
  */
 export class StakedProbationTree {
   private readonly minVerifiedUnits = 10;
@@ -260,7 +259,7 @@ export class StakedProbationTree {
       }
     }
 
-    // Bidirectional 3-hop BFS: both descendants AND ancestors!
+    // Traverse invite links in both directions, up to three hops.
     const visited = new Set<string>([peerId]);
     const flagged = new Map<string, number>();
     const queue: Array<[string, number]> = [];

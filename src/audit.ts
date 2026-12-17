@@ -50,7 +50,7 @@ export interface ResolveAuditedJobParams {
 }
 
 /**
- * Audit C3 fix: canonical structured JSON equivalence with numeric (rtol, atol) tolerance.
+ * Compare structured JSON values with numeric (rtol, atol) tolerance.
  * Ignores object key ordering & whitespace, checks strings/booleans/null strictly,
  * and compares finite numbers within |a - b| <= atol + rtol * max(|a|, |b|).
  */
@@ -107,9 +107,8 @@ function valuesEquivalent(
 }
 
 /**
- * Patched v2 Adaptive Audit Coordinator (Audit C3 & C4 fixes):
- * - Carries slash shortfalls in persistent `reputationDebt` instead of clamping at R_min = 0.
- * - Blocks E1 dispatch and enforces 100% (10,000 bps) audit rate while reputationDebt > 0.
+ * Track audit outcomes and carry slash shortfalls as reputation debt.
+ * Peers with debt are ineligible for E1 dispatch and have a 100% audit rate.
  */
 export class AdaptiveAuditCoordinator {
   private readonly peers = new Map<string, PeerAuditState>();

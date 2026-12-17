@@ -15,17 +15,22 @@ async function main(): Promise<void> {
   const id = generateIdentity();
   const msg = Buffer.from(`{"room":"bench","text":"${"x".repeat(200)}"}`, "utf8");
   const aesKey = randomBytes(32);
-  const iv = randomBytes(12);
+  // A fresh key and a monotonically increasing nonce for every encryption.
+  const iv = Buffer.alloc(12);
+  const warmupIterations = 500;
 
   // Warmup V8 JIT + OpenSSL paths
   let sig = "";
-  for (let i = 0; i < 500; i++) {
+  for (let i = 0; i < warmupIterations; i++) {
+    iv.writeUInt32BE(i, 8);
     sig = signLowS("bench-v2", msg, id.privateKey);
     if (!verifyLowS("bench-v2", msg, id.publicKeyId, sig)) {
       throw new Error("Warmup verify failed");
     }
     const { ciphertext, authTag } = aes256GcmEncrypt(aesKey, iv, msg);
-    aes256GcmDecrypt(aesKey, iv, ciphertext, authTag);
+    if (!msg.equals(aes256GcmDecrypt(aesKey, iv, ciphertext, authTag))) {
+      throw new Error("AES-GCM roundtrip mismatch");
+    }
   }
 
   const nSig = 2_000;
@@ -54,8 +59,11 @@ async function main(): Promise<void> {
   const nGcm = 20_000;
   const tg0 = performance.now();
   for (let i = 0; i < nGcm; i++) {
+    iv.writeUInt32BE(warmupIterations + i, 8);
     const { ciphertext, authTag } = aes256GcmEncrypt(aesKey, iv, msg);
-    aes256GcmDecrypt(aesKey, iv, ciphertext, authTag);
+    if (!msg.equals(aes256GcmDecrypt(aesKey, iv, ciphertext, authTag))) {
+      throw new Error("AES-GCM roundtrip mismatch");
+    }
   }
   const aesGcmUs = ((performance.now() - tg0) * 1000) / nGcm;
 
@@ -72,7 +80,7 @@ async function main(): Promise<void> {
   const dec = ledger.applyFlatSybilInvariantDemurrage();
   const demurrage100kMs = performance.now() - td0;
 
-  // 100,000 concurrent async room tasks stress test
+  // Schedule 100,000 local asynchronous tasks.
   const ta0 = performance.now();
   let completed = 0;
   await Promise.all(

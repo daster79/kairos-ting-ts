@@ -1,7 +1,6 @@
 /**
- * Patched v2 True BFT room governance validator (Audit C1 fix).
- * Enforces n > 3f, 2q > n + f, q <= n - f, and strictly forbids faultBound === 0
- * in multi-governor production rooms (n >= 4).
+ * Room quorum policy with constraints n > 3f, 2q > n + f, and q <= n - f.
+ * The production validator also requires a positive fault bound when n >= 4.
  */
 export interface GovernancePolicyInput {
   readonly governors: ReadonlySet<string> | readonly string[];
@@ -50,7 +49,7 @@ export class BftGovernancePolicy {
     this.validate();
     if (this.governors.size >= 4 && this.faultBound < 1) {
       throw new Error(
-        "Production rooms with >= 4 governors must enforce faultBound >= 1 (true BFT)",
+        "Production rooms with >= 4 governors must enforce faultBound >= 1",
       );
     }
   }

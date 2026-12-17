@@ -162,7 +162,8 @@ export function aes256GcmEncrypt(
   plaintext: Uint8Array,
   aad?: Uint8Array,
 ): AesGcmCiphertext {
-  const cipher = createCipheriv("aes-256-gcm", key32, iv12);
+  if (iv12.byteLength !== 12) throw new Error("AES-GCM IV must be 12 bytes");
+  const cipher = createCipheriv("aes-256-gcm", key32, iv12, { authTagLength: 16 });
   if (aad) cipher.setAAD(aad);
   const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
   return { ciphertext, authTag: cipher.getAuthTag() };
@@ -175,7 +176,9 @@ export function aes256GcmDecrypt(
   authTag: Uint8Array,
   aad?: Uint8Array,
 ): Buffer {
-  const decipher = createDecipheriv("aes-256-gcm", key32, iv12);
+  if (iv12.byteLength !== 12) throw new Error("AES-GCM IV must be 12 bytes");
+  if (authTag.byteLength !== 16) throw new Error("AES-GCM auth tag must be 16 bytes");
+  const decipher = createDecipheriv("aes-256-gcm", key32, iv12, { authTagLength: 16 });
   if (aad) decipher.setAAD(aad);
   decipher.setAuthTag(authTag);
   return Buffer.concat([decipher.update(ciphertext), decipher.final()]);

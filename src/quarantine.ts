@@ -16,10 +16,8 @@ export interface QuarantinedItem {
 }
 
 /**
- * Patched v2 Corpus Quarantine Journal (Audit H8 fix):
- * - Enforces >= 3 disjoint lineages strictly excluding contributor's lineage.
- * - Adds small-room Axios governor-quorum fallback preventing deadlock in
- *   1-, 2-, and 3-founder invite-only rooms.
+ * Track quarantined items and eligible endorsements from lineages distinct from
+ * the contributor's. Small rooms may also promote items through a governor quorum.
  */
 export class CorpusQuarantineJournal {
   private chronosEditionCounter = 1n;
@@ -101,7 +99,11 @@ export class CorpusQuarantineJournal {
     authorizedGovs: ReadonlySet<string>,
     quorumThreshold: number,
   ): bigint {
-    if (quorumThreshold <= 0 || quorumThreshold > authorizedGovs.size) {
+    if (
+      !Number.isInteger(quorumThreshold) ||
+      quorumThreshold <= 0 ||
+      quorumThreshold > authorizedGovs.size
+    ) {
       throw new Error("Invalid governor quorum threshold");
     }
     const roomLineages = new Set<string>();

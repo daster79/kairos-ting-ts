@@ -30,19 +30,40 @@ export interface EscrowedComputeResult {
 }
 
 /**
- * Patched v2 Earning Guards, Demurrage, Brier Calibration Markets & Model B Separation:
- * - C4: Work-gated unvested E1 escrow (forfeit unvested only; never seize settled Timē)
- * - H4: Per-pair epoch E2 relay OTC cap
- * - H5: Flat Sybil-invariant demurrage covering timeBalance + escrowedTime (0% evasion)
- * - Brier: <= 365-day market duration cap + strict forecaster/resolver COI disjointness
- * - Model B: Pairwise distinct keys across institution, custodian, worker & trustedAttesters
+ * In-memory accounting with work-gated compute escrow, per-pair relay caps,
+ * demurrage based on liquid and escrowed balances, and market approval rules.
  */
 export class EarningGuardsLedger {
   private readonly accounts = new Map<string, PeerAccount>();
   private readonly pairEpochE2Units = new Map<string, number>();
   private readonly markets = new Map<string, PredictionMarket>();
 
-  constructor(public readonly policy: EarningGuardsPolicy) {}
+  public readonly policy: EarningGuardsPolicy;
+
+  constructor(policy: EarningGuardsPolicy) {
+    const { e1ComputeRate, e2RelayRate, e2BurnPerSide, demurrageBps } = policy;
+    if (
+      typeof e1ComputeRate !== "bigint" ||
+      typeof e2RelayRate !== "bigint" ||
+      typeof e2BurnPerSide !== "bigint" ||
+      e1ComputeRate <= 0n || e2RelayRate <= 0n || e2BurnPerSide <= 0n
+    ) {
+      throw new Error("Earning rates and relay burn must be positive bigints");
+    }
+    if (e1ComputeRate <= e2RelayRate) {
+      throw new Error("E1 compute rate must strictly exceed E2 relay rate");
+    }
+    if (e2RelayRate <= e2BurnPerSide || 2n * e2BurnPerSide <= e2RelayRate) {
+      throw new Error("E2 relay must reward honest relays and burn net balance across a pair");
+    }
+    if (
+      typeof demurrageBps !== "bigint" ||
+      demurrageBps < 0n || demurrageBps > LEDGER_BPS_DENOMINATOR
+    ) {
+      throw new Error("Demurrage basis points must lie in 0..=10000");
+    }
+    this.policy = Object.freeze({ e1ComputeRate, e2RelayRate, e2BurnPerSide, demurrageBps });
+  }
 
   public ensureAccount(peerId: string): PeerAccount {
     let acc = this.accounts.get(peerId);
@@ -64,37 +85,46 @@ export class EarningGuardsLedger {
   }
 
   public creditVerifiedCompute(peerId: string, units: number): void {
-    if (units <= 0) throw new Error("Compute units must be positive");
-    this.ensureAccount(peerId).timeBalance +=
-      BigInt(units) * this.policy.e1ComputeRate;
+    if (!Number.isSafeInteger(units) || units <= 0) {
+      throw new Error("Compute units must be positive safe integers");
+    }
+    const reward = BigInt(units) * this.policy.e1ComputeRate;
+    this.ensureAccount(peerId).timeBalance += reward;
   }
 
-  /** C4 fix: work-gated unvested E1 escrow releasing to settled timeBalance after vestingWindowJobs. */
+  /** Vest accumulated E1 escrow after vestingWindowJobs verified work units. */
   public creditVerifiedComputeEscrowed(
     peerId: string,
     units: number,
     vestingWindowJobs: number,
   ): EscrowedComputeResult {
-    if (units <= 0) throw new Error("Compute units must be positive");
-    const acc = this.ensureAccount(peerId);
+    if (!Number.isSafeInteger(units) || units <= 0) {
+      throw new Error("Compute units must be positive safe integers");
+    }
+    if (!Number.isSafeInteger(vestingWindowJobs) || vestingWindowJobs < 0) {
+      throw new Error("Vesting window must be a nonnegative safe integer");
+    }
     const reward = BigInt(units) * this.policy.e1ComputeRate;
-    if (vestingWindowJobs <= 0) {
+    const acc = this.ensureAccount(peerId);
+    if (vestingWindowJobs === 0) {
       acc.timeBalance += reward;
       return { pendingUnvested: acc.unvestedE1Escrow, vestedNow: reward };
     }
-    acc.unvestedE1Escrow += reward;
-    acc.unvestedE1Jobs += units;
-    let vestedNow = 0n;
-    if (acc.unvestedE1Jobs >= vestingWindowJobs) {
-      vestedNow = acc.unvestedE1Escrow;
+    const accumulated = acc.unvestedE1Escrow + reward;
+    // Compare before adding counts so a threshold-crossing credit stays exact.
+    if (units >= vestingWindowJobs - acc.unvestedE1Jobs) {
+      const newBalance = acc.timeBalance + accumulated;
+      acc.timeBalance = newBalance;
       acc.unvestedE1Escrow = 0n;
       acc.unvestedE1Jobs = 0;
-      acc.timeBalance += vestedNow;
+      return { pendingUnvested: 0n, vestedNow: accumulated };
     }
-    return { pendingUnvested: acc.unvestedE1Escrow, vestedNow };
+    acc.unvestedE1Escrow = accumulated;
+    acc.unvestedE1Jobs += units;
+    return { pendingUnvested: accumulated, vestedNow: 0n };
   }
 
-  /** C4 fix: forfeit ONLY unvested E1 escrow on confirmed cheat, preserving settled timeBalance. */
+  /** Forfeit unvested E1 escrow while preserving the settled time balance. */
   public forfeitUnvestedE1Escrow(peerId: string): bigint {
     const acc = this.accounts.get(peerId);
     if (!acc) throw new Error(`Unknown account: ${peerId}`);
@@ -107,14 +137,16 @@ export class EarningGuardsLedger {
   public escrowStake(peerId: string, amount: bigint): void {
     const acc = this.accounts.get(peerId);
     if (!acc) throw new Error(`Unknown account: ${peerId}`);
-    if (amount <= 0n || acc.timeBalance < amount) {
+    if (typeof amount !== "bigint" || amount <= 0n || acc.timeBalance < amount) {
       throw new Error("Insufficient balance to escrow");
     }
-    acc.timeBalance -= amount;
-    acc.escrowedTime += amount;
+    const newBalance = acc.timeBalance - amount;
+    const newEscrow = acc.escrowedTime + amount;
+    acc.timeBalance = newBalance;
+    acc.escrowedTime = newEscrow;
   }
 
-  /** H4 fix: per-pair epoch E2 relay cap throttling OTC collusion. */
+  /** Apply one per-pair E2 relay cap shared by both directions in each epoch. */
   public settleRelayReceiptCapped(
     relayId: string,
     receiverId: string,
@@ -123,27 +155,37 @@ export class EarningGuardsLedger {
     maxPairUnitsPerEpoch: number,
   ): void {
     if (relayId === receiverId) throw new Error("Self-relay forbidden");
-    if (units <= 0) throw new Error("Relay units must be positive");
+    if (!Number.isSafeInteger(units) || units <= 0) {
+      throw new Error("Relay units must be positive safe integers");
+    }
+    if (!Number.isSafeInteger(epochId) || epochId < 0) {
+      throw new Error("Epoch ID must be a nonnegative safe integer");
+    }
+    if (!Number.isSafeInteger(maxPairUnitsPerEpoch) || maxPairUnitsPerEpoch <= 0) {
+      throw new Error("Per-pair epoch E2 relay cap must be a positive safe integer");
+    }
     const [a, b] =
       relayId <= receiverId ? [relayId, receiverId] : [receiverId, relayId];
-    const pairKey = `${a}|${b}|${epochId}`;
+    const pairKey = JSON.stringify([a, b, epochId]);
     const used = this.pairEpochE2Units.get(pairKey) ?? 0;
-    if (used + units > maxPairUnitsPerEpoch) {
+    if (units > maxPairUnitsPerEpoch - used) {
       throw new Error("Per-pair epoch E2 relay cap exceeded");
     }
-    const relay = this.ensureAccount(relayId);
-    const recv = this.ensureAccount(receiverId);
+    const relay = this.accounts.get(relayId);
+    const recv = this.accounts.get(receiverId);
     const burn = BigInt(units) * this.policy.e2BurnPerSide;
-    if (relay.timeBalance < burn || recv.timeBalance < burn) {
+    if (!relay || !recv || relay.timeBalance < burn || recv.timeBalance < burn) {
       throw new Error("Insufficient Timē for bilateral E2 burn");
     }
-    relay.timeBalance =
+    const relayBalance =
       relay.timeBalance - burn + BigInt(units) * this.policy.e2RelayRate;
-    recv.timeBalance -= burn;
+    const receiverBalance = recv.timeBalance - burn;
+    relay.timeBalance = relayBalance;
+    recv.timeBalance = receiverBalance;
     this.pairEpochE2Units.set(pairKey, used + units);
   }
 
-  /** H5 fix: flat Sybil-invariant demurrage covering timeBalance + escrowedTime. */
+  /** Calculate demurrage from liquid and escrowed balances, round down, and debit available liquid balance. */
   public applyFlatSybilInvariantDemurrage(): Map<string, bigint> {
     const decayed = new Map<string, bigint>();
     if (this.policy.demurrageBps <= 0n) return decayed;
@@ -154,23 +196,26 @@ export class EarningGuardsLedger {
           (totalHeld * this.policy.demurrageBps) / LEDGER_BPS_DENOMINATOR;
         const loss = rawLoss < acc.timeBalance ? rawLoss : acc.timeBalance;
         if (loss > 0n) {
-          acc.timeBalance -= loss;
           decayed.set(peerId, loss);
         }
       }
     }
+    for (const [peerId, loss] of decayed) {
+      this.accounts.get(peerId)!.timeBalance -= loss;
+    }
     return decayed;
   }
 
-  /** Brier market open enforcing <= 365-day maximum duration. */
+  /** Open a market with a maximum duration of 365 days. */
   public openMarket(
     marketId: string,
     openedAtMs: number,
     closeAtMs: number,
   ): void {
     if (
-      !Number.isFinite(openedAtMs) ||
-      !Number.isFinite(closeAtMs) ||
+      !Number.isSafeInteger(openedAtMs) ||
+      !Number.isSafeInteger(closeAtMs) ||
+      openedAtMs < 0 ||
       closeAtMs <= openedAtMs ||
       closeAtMs - openedAtMs > MAX_MARKET_DURATION_MS
     ) {
@@ -193,7 +238,7 @@ export class EarningGuardsLedger {
     m.forecasters.add(forecasterKey);
   }
 
-  /** Brier COI fix: resolving governors must be strictly disjoint from forecasters. */
+  /** Resolve a market with a quorum of authorized governors who did not submit forecasts. */
   public resolveMarket(
     marketId: string,
     resolvingGovs: ReadonlySet<string>,
@@ -203,9 +248,13 @@ export class EarningGuardsLedger {
     const m = this.markets.get(marketId);
     if (!m) throw new Error(`Unknown market: ${marketId}`);
     if (m.resolved) throw new Error("Market already resolved");
-    let valid = 0;
+    const authorized = new Set(authorizedGovs);
+    if (!Number.isSafeInteger(quorum) || quorum <= 0 || quorum > authorized.size) {
+      throw new Error("Invalid governor quorum threshold");
+    }
+    const valid = new Set<string>();
     for (const gov of resolvingGovs) {
-      if (!authorizedGovs.has(gov)) {
+      if (!authorized.has(gov)) {
         throw new Error(`Unauthorized governor: ${gov}`);
       }
       if (m.forecasters.has(gov)) {
@@ -213,16 +262,16 @@ export class EarningGuardsLedger {
           "COI violation: market forecaster cannot resolve their own market",
         );
       }
-      valid += 1;
+      valid.add(gov);
     }
-    if (valid < quorum) {
+    if (valid.size < quorum) {
       throw new Error("Insufficient disjoint governor approvals");
     }
     m.resolved = true;
   }
 }
 
-/** Model B fix: enforce pairwise distinct keys across all 4 authorization roles. */
+/** Require distinct institution, custodian, and worker keys disjoint from trusted attesters. */
 export function authorizeResearchComputeDistinctRoles(
   institutionKey: string,
   custodianKey: string,
@@ -238,7 +287,7 @@ export function authorizeResearchComputeDistinctRoles(
     custodianKey === workerKey
   ) {
     throw new Error(
-      "Model B requires pairwise distinct institution, custodian, and worker keys",
+      "Expected pairwise distinct institution, custodian, and worker keys",
     );
   }
   if (
@@ -247,7 +296,7 @@ export function authorizeResearchComputeDistinctRoles(
     trustedAttesters.has(workerKey)
   ) {
     throw new Error(
-      "Model B trusted telemetry attesters must be disjoint from institution, custodian, and worker",
+      "Trusted telemetry attesters must be disjoint from institution, custodian, and worker",
     );
   }
 }

@@ -1,0 +1,44 @@
+{
+  "name": "@kairos-ting/core",
+  "version": "2.0.0",
+  "description": "Zero-dependency TypeScript core implementation of the Kairos Ting v2 peer-to-peer room governance, adaptive audit, staked probation, corpus quarantine, and Timē/Charis accounting protocol.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "npm run build && node --test dist/test/kairos_ting.test.js",
+    "bench": "npm run build && node dist/bench/benchmark.js",
+    "prepublishOnly": "npm test"
+  },
+  "keywords": [
+    "kairos",
+    "ting",
+    "p2p",
+    "bft",
+    "governance",
+    "ecdsa",
+    "p256",
+    "demurrage",
+    "typescript"
+  ],
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.2"
+  }
+}

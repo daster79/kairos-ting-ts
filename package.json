@@ -1,7 +1,15 @@
 {
   "name": "@kairos-ting/core",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "description": "Zero-dependency TypeScript SDK for Kairos Rails / Ting room governance, P-256 identity exchange, capacity quotes, adaptive audit, staked probation, corpus endorsement, and accounting.",
+  "homepage": "https://github.com/daster79/kairos#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/daster79/kairos-ting-ts.git"
+  },
+  "bugs": {
+    "url": "https://github.com/daster79/kairos-ting-ts/issues"
+  },
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

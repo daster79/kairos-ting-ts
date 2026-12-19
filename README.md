@@ -1,6 +1,6 @@
 # `@kairos-ting/core`
 
-Zero-runtime-dependency TypeScript / ESM SDK (`v2.0.1`) for **Kairos Rails / Ting** room governance, NIST P-256 cryptography, cross-language P-256 identity exchange, capacity & quote planning, adaptive audit, staked probation, corpus endorsement, and work-gated accounting.
+Zero-runtime-dependency TypeScript / ESM SDK (`v2.0.2`) for **Kairos Rails / Ting** room governance, NIST P-256 cryptography, cross-language P-256 identity exchange, capacity & quote planning, adaptive audit, staked probation, corpus endorsement, and work-gated accounting.
 
 Requires **Node.js 20 or newer**.
 
@@ -15,7 +15,7 @@ npm install @kairos-ting/core
 Or directly from the GitHub Release tarball:
 
 ```sh
-npm install https://github.com/daster79/kairos-ting-ts/releases/download/v2.0.1/kairos-ting-core-2.0.1.tgz
+npm install https://github.com/daster79/kairos-ting-ts/releases/download/v2.0.2/kairos-ting-core-2.0.2.tgz
 ```
 
 ## Quick Start (ESM / TypeScript)
